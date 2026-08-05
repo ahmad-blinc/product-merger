@@ -15,7 +15,7 @@ datasource db {
   // Direct (port 5432) connection — Prisma Migrate needs this to run migrations;
   // PgBouncer's transaction pooling mode doesn't support the session-level
   // features migrations rely on.
-  directUrl = env("DIRECT_DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model Session {
