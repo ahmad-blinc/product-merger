@@ -9,8 +9,13 @@ generator client {
 // enough when changing adapters.
 // See https://www.prisma.io/docs/orm/reference/prisma-schema-reference#string for more information
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  // Pooled (PgBouncer, port 6543) connection — used at runtime by serverless functions.
+  url       = env("DATABASE_URL")
+  // Direct (port 5432) connection — Prisma Migrate needs this to run migrations;
+  // PgBouncer's transaction pooling mode doesn't support the session-level
+  // features migrations rely on.
+  directUrl = env("DIRECT_DATABASE_URL")
 }
 
 model Session {
