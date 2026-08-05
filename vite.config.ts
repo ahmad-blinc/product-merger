@@ -38,7 +38,11 @@ if (host === "localhost") {
 
 export default defineConfig({
   server: {
-    allowedHosts: [host],
+    // The dynamic `host` above is computed from SHOPIFY_APP_URL at config-load
+    // time, but the CLI's Cloudflare quick tunnel gets a fresh random subdomain
+    // *after* the dev server has already started — so it can never match on
+    // first run. Wildcard the tunnel domain instead of chasing that race.
+    allowedHosts: [host, ".trycloudflare.com"],
     cors: {
       preflightContinue: true,
     },
