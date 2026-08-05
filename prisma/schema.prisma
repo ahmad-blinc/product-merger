@@ -37,3 +37,23 @@ model Session {
   refreshToken        String?
   refreshTokenExpires DateTime?
 }
+
+// One merge job: a draft being built, or a completed record of one already
+// executed against the store. `groups`/`draftGroup` hold MergeGroup JSON
+// (see app/lib/mergeSession.server.ts) rather than a normalized table, same
+// tradeoff the original CSV-based tool made — group shape iterates fast
+// and is never queried into individually, only ever loaded whole per session.
+model MergeSession {
+  id         String   @id @default(cuid())
+  // Every query against this table MUST filter by shop — this is the sole
+  // tenant boundary; there is no other access control between merchants.
+  shop       String
+  status     String   @default("draft") // "draft" | "completed"
+  groups     Json     @default("[]")
+  draftGroup Json?
+  name       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([shop, status])
+}
