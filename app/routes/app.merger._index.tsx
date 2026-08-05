@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { Form, redirect, useLoaderData, useSubmit } from "react-router";
+import { redirect, useLoaderData, useSubmit } from "react-router";
+import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import {
   createDraftSession,
@@ -10,64 +11,17 @@ import {
   saveDraftGroup,
 } from "../lib/mergeSession.server";
 
-interface ProductSummary {
+interface PickedProduct {
   id: string;
   title: string;
-  vendor: string;
-  status: string;
   imageUrl: string | null;
 }
 
-const SEARCH_PRODUCTS_QUERY = `#graphql
-  query SearchProducts($query: String, $first: Int!) {
-    products(first: $first, query: $query, sortKey: TITLE) {
-      edges {
-        node {
-          id
-          title
-          vendor
-          status
-          featuredMedia {
-            preview {
-              image {
-                url
-                altText
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-`;
-
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { admin, session } = await authenticate.admin(request);
-  const url = new URL(request.url);
-  const query = url.searchParams.get("q")?.trim() ?? "";
-
+  const { session } = await authenticate.admin(request);
   const draftSessions = await listDraftSessions(session.shop);
 
-  let products: ProductSummary[] = [];
-  if (query) {
-    const response = await admin.graphql(SEARCH_PRODUCTS_QUERY, {
-      variables: { query, first: 25 },
-    });
-    const json = await response.json();
-    products = (json.data?.products?.edges ?? []).map(
-      (edge: { node: { id: string; title: string; vendor: string; status: string; featuredMedia?: { preview?: { image?: { url: string } } } } }) => ({
-        id: edge.node.id,
-        title: edge.node.title,
-        vendor: edge.node.vendor,
-        status: edge.node.status,
-        imageUrl: edge.node.featuredMedia?.preview?.image?.url ?? null,
-      }),
-    );
-  }
-
   return {
-    query,
-    products,
     draftSessions: draftSessions.map((s) => ({
       id: s.id,
       label: s.draftGroup?.groupName?.trim() || s.name?.trim() || `Merge ${s.id}`,
@@ -104,22 +58,36 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function MergerIndex() {
-  const { draftSessions, products, query } = useLoaderData<typeof loader>();
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const { draftSessions } = useLoaderData<typeof loader>();
+  const shopify = useAppBridge();
+  const [selected, setSelected] = useState<PickedProduct[]>([]);
   const submit = useSubmit();
 
-  const toggleSelected = (id: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
+  const pickProducts = async () => {
+    const result = await shopify.resourcePicker({
+      type: "product",
+      multiple: true,
+      action: "select",
+      selectionIds: selected.map((p) => ({ id: p.id })),
     });
+    if (!result) return;
+
+    setSelected(
+      result.map((product) => ({
+        id: product.id,
+        title: product.title,
+        imageUrl: product.images?.[0]?.originalSrc ?? null,
+      })),
+    );
+  };
+
+  const removeSelected = (id: string) => {
+    setSelected((prev) => prev.filter((p) => p.id !== id));
   };
 
   const startMerge = () => {
     const formData = new FormData();
-    for (const id of selected) formData.append("productId", id);
+    for (const product of selected) formData.append("productId", product.id);
     submit(formData, { method: "post" });
   };
 
@@ -157,46 +125,35 @@ export default function MergerIndex() {
 
       <s-section heading="Start a new merge">
         <s-paragraph color="subdued">
-          Search for products that should really be one — a search for &quot;belt&quot; might find
-          several single-SKU listings of the same product in different sizes.
+          Choose products that should really be one — Shopify&apos;s own product picker, with
+          the same search and filters you already know from the Products page.
         </s-paragraph>
 
-        <Form method="get">
-          <s-search-field
-            label="Search products"
-            labelAccessibilityVisibility="exclusive"
-            name="q"
-            placeholder="Search by title, vendor, tag..."
-            defaultValue={query}
-          ></s-search-field>
-        </Form>
+        <s-button onClick={pickProducts}>
+          {selected.length > 0 ? "Change selection" : "Choose products"}
+        </s-button>
 
-        {products.length > 0 ? (
+        {selected.length > 0 ? (
           <s-stack direction="block" gap="small">
-            {products.map((product) => (
+            {selected.map((product) => (
               <s-box key={product.id} padding="small" borderWidth="base" borderRadius="base">
                 <s-stack direction="inline" gap="base" alignItems="center">
-                  <s-checkbox
-                    label={product.title}
-                    checked={selected.has(product.id)}
-                    onChange={() => toggleSelected(product.id)}
-                  ></s-checkbox>
                   {product.imageUrl ? (
                     <s-thumbnail src={product.imageUrl} alt={product.title} size="small"></s-thumbnail>
                   ) : null}
-                  <s-text color="subdued">{product.vendor}</s-text>
-                  <s-badge>{product.status}</s-badge>
+                  <s-text>{product.title}</s-text>
+                  <s-button variant="tertiary" tone="critical" onClick={() => removeSelected(product.id)}>
+                    Remove
+                  </s-button>
                 </s-stack>
               </s-box>
             ))}
           </s-stack>
-        ) : query ? (
-          <s-text color="subdued">No products match &quot;{query}&quot;.</s-text>
         ) : null}
 
-        {selected.size > 0 ? (
-          <s-button variant="primary" disabled={selected.size < 2} onClick={startMerge}>
-            Start merge with {selected.size} products
+        {selected.length > 0 ? (
+          <s-button variant="primary" disabled={selected.length < 2} onClick={startMerge}>
+            Start merge with {selected.length} products
           </s-button>
         ) : null}
       </s-section>
