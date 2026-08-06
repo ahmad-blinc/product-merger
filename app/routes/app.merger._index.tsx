@@ -237,7 +237,7 @@ export default function MergerIndex() {
                     Clear
                   </s-button>
                   <s-button variant="primary" disabled={selected.size < 2} onClick={startMerge}>
-                    Start merge with {selected.size} products
+                    Start merge with {selected.size} {selected.size === 1 ? "product" : "products"}
                   </s-button>
                 </s-stack>
               </s-stack>
@@ -245,7 +245,7 @@ export default function MergerIndex() {
           ) : (
             <s-box slot="filters" padding="small">
               <Form method="get">
-                <s-stack direction="inline" gap="small" alignItems="end">
+                <s-grid gridTemplateColumns="2fr 1fr 1fr 1fr auto" gap="small" alignItems="end">
                   <s-search-field
                     label="Search products"
                     labelAccessibilityVisibility="exclusive"
@@ -253,7 +253,7 @@ export default function MergerIndex() {
                     placeholder="Search by title, vendor, tag..."
                     defaultValue={q}
                   ></s-search-field>
-                  <s-select label="Status" name="status" value={status}>
+                  <s-select label="Status" labelAccessibilityVisibility="exclusive" name="status" value={status}>
                     <s-option value="any">All statuses</s-option>
                     <s-option value="active">Active</s-option>
                     <s-option value="draft">Draft</s-option>
@@ -261,18 +261,20 @@ export default function MergerIndex() {
                   </s-select>
                   <s-text-field
                     label="Vendor"
+                    labelAccessibilityVisibility="exclusive"
                     name="vendor"
                     placeholder="Any vendor"
                     defaultValue={vendor}
                   ></s-text-field>
                   <s-text-field
                     label="Product type"
+                    labelAccessibilityVisibility="exclusive"
                     name="productType"
                     placeholder="Any type"
                     defaultValue={productType}
                   ></s-text-field>
-                  <s-button type="submit">Search</s-button>
-                </s-stack>
+                  <s-button type="submit">Apply filters</s-button>
+                </s-grid>
               </Form>
             </s-box>
           )}
@@ -304,11 +306,10 @@ export default function MergerIndex() {
                       onChange={() => toggle(product)}
                       accessibilityLabel={`Select ${product.title}`}
                     ></s-checkbox>
-                    {product.imageUrl ? (
-                      <s-thumbnail src={product.imageUrl} alt={product.title} size="small"></s-thumbnail>
-                    ) : null}
+                    <s-thumbnail src={product.imageUrl ?? undefined} alt={product.title} size="small"></s-thumbnail>
                     <s-link
                       href=""
+                      tone="neutral"
                       onClick={(event: Event) => {
                         event.preventDefault();
                         previewProduct(product.id);
