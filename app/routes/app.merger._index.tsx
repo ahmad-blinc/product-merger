@@ -249,10 +249,11 @@ function MultiSelectFilter({
             labelAccessibilityVisibility="exclusive"
             name={id}
             multiple
+            values={selected}
             onChange={(event: ChoiceListChangeEvent) => onChange(event.currentTarget.values)}
           >
             {visible.map((option) => (
-              <s-choice key={option} value={option} selected={selected.includes(option)}>
+              <s-choice key={option} value={option}>
                 {option}
               </s-choice>
             ))}
