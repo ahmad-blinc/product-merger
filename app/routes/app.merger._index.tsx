@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, redirect, useLoaderData, useSearchParams, useSubmit } from "react-router";
+import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import {
   createDraftSession,
@@ -17,6 +18,8 @@ interface ProductRow {
   title: string;
   vendor: string;
   status: string;
+  productType: string;
+  totalInventory: number;
   imageUrl: string | null;
 }
 
@@ -29,6 +32,8 @@ const BROWSE_PRODUCTS_QUERY = `#graphql
           title
           vendor
           status
+          productType
+          totalInventory
           featuredMedia {
             preview {
               image {
@@ -47,18 +52,27 @@ const BROWSE_PRODUCTS_QUERY = `#graphql
   }
 `;
 
+/** Wraps a filter value in Shopify search syntax, quoting it so multi-word values (e.g. a vendor name with a space) aren't split into separate terms. */
+function searchTerm(field: string, value: string): string {
+  return `${field}:"${value.replace(/"/g, '\\"')}"`;
+}
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
   const url = new URL(request.url);
   const q = url.searchParams.get("q")?.trim() ?? "";
   const status = url.searchParams.get("status")?.trim() || "any";
+  const vendor = url.searchParams.get("vendor")?.trim() ?? "";
+  const productType = url.searchParams.get("productType")?.trim() ?? "";
   const after = url.searchParams.get("after") || undefined;
 
   const draftSessions = await listDraftSessions(session.shop);
 
   const queryParts: string[] = [];
   if (q) queryParts.push(q);
-  if (status !== "any") queryParts.push(`status:${status}`);
+  if (status !== "any") queryParts.push(searchTerm("status", status));
+  if (vendor) queryParts.push(searchTerm("vendor", vendor));
+  if (productType) queryParts.push(searchTerm("product_type", productType));
   const combinedQuery = queryParts.join(" ") || undefined;
 
   const response = await admin.graphql(BROWSE_PRODUCTS_QUERY, {
@@ -73,6 +87,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         title: string;
         vendor: string;
         status: string;
+        productType: string;
+        totalInventory: number;
         featuredMedia?: { preview?: { image?: { url: string } } };
       };
     }) => ({
@@ -80,6 +96,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       title: edge.node.title,
       vendor: edge.node.vendor,
       status: edge.node.status,
+      productType: edge.node.productType,
+      totalInventory: edge.node.totalInventory,
       imageUrl: edge.node.featuredMedia?.preview?.image?.url ?? null,
     }),
   );
@@ -88,6 +106,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     products,
     q,
     status,
+    vendor,
+    productType,
     hasNextPage: Boolean(json.data?.products?.pageInfo?.hasNextPage),
     endCursor: json.data?.products?.pageInfo?.endCursor ?? null,
     draftSessions: draftSessions.map((s) => ({
@@ -126,11 +146,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function MergerIndex() {
-  const { draftSessions, products, q, status, hasNextPage, endCursor } =
+  const { draftSessions, products, q, status, vendor, productType, hasNextPage, endCursor } =
     useLoaderData<typeof loader>();
   const [searchParams] = useSearchParams();
   const [selected, setSelected] = useState<Map<string, ProductRow>>(new Map());
   const submit = useSubmit();
+  const shopify = useAppBridge();
 
   const toggle = (product: ProductRow) => {
     setSelected((prev) => {
@@ -139,6 +160,10 @@ export default function MergerIndex() {
       else next.set(product.id, product);
       return next;
     });
+  };
+
+  const previewProduct = (productId: string) => {
+    void shopify.intents.invoke?.(`edit:shopify/Product,${productId}`);
   };
 
   const visibleIds = products.map((p) => p.id);
@@ -234,6 +259,18 @@ export default function MergerIndex() {
                     <s-option value="draft">Draft</s-option>
                     <s-option value="archived">Archived</s-option>
                   </s-select>
+                  <s-text-field
+                    label="Vendor"
+                    name="vendor"
+                    placeholder="Any vendor"
+                    defaultValue={vendor}
+                  ></s-text-field>
+                  <s-text-field
+                    label="Product type"
+                    name="productType"
+                    placeholder="Any type"
+                    defaultValue={productType}
+                  ></s-text-field>
                   <s-button type="submit">Search</s-button>
                 </s-stack>
               </Form>
@@ -253,6 +290,8 @@ export default function MergerIndex() {
               </s-stack>
             </s-table-header>
             <s-table-header>Vendor</s-table-header>
+            <s-table-header>Type</s-table-header>
+            <s-table-header format="numeric">Inventory</s-table-header>
             <s-table-header listSlot="secondary">Status</s-table-header>
           </s-table-header-row>
           <s-table-body>
@@ -268,10 +307,20 @@ export default function MergerIndex() {
                     {product.imageUrl ? (
                       <s-thumbnail src={product.imageUrl} alt={product.title} size="small"></s-thumbnail>
                     ) : null}
-                    <s-text>{product.title}</s-text>
+                    <s-link
+                      href=""
+                      onClick={(event: Event) => {
+                        event.preventDefault();
+                        previewProduct(product.id);
+                      }}
+                    >
+                      {product.title}
+                    </s-link>
                   </s-stack>
                 </s-table-cell>
                 <s-table-cell>{product.vendor}</s-table-cell>
+                <s-table-cell>{product.productType}</s-table-cell>
+                <s-table-cell>{product.totalInventory}</s-table-cell>
                 <s-table-cell>
                   <s-badge>{product.status}</s-badge>
                 </s-table-cell>
