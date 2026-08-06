@@ -10,6 +10,7 @@ import {
   listDraftSessions,
   saveDraftGroup,
 } from "../lib/mergeSession.server";
+import StepIndicator from "../components/StepIndicator";
 
 const PAGE_SIZE = 25;
 const FILTER_OPTION_LIMIT = 250;
@@ -389,6 +390,10 @@ export default function MergerIndex() {
 
   return (
     <s-page heading="Merger">
+      <s-section>
+        <StepIndicator current={0}></StepIndicator>
+      </s-section>
+
       {draftSessions.length > 0 ? (
         <s-section heading="Resume a merge in progress">
           <s-stack direction="block" gap="base">
