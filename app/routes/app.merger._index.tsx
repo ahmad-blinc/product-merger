@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { Form, redirect, useLoaderData, useSearchParams, useSubmit } from "react-router";
+import { redirect, useLoaderData, useNavigate, useNavigation, useSearchParams, useSubmit } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import {
@@ -12,11 +12,7 @@ import {
 } from "../lib/mergeSession.server";
 
 const PAGE_SIZE = 25;
-
-/** Matches Shopify's own admin product-status pill colors: green for active, plain gray otherwise. */
-function statusTone(status: string): "success" | "neutral" {
-  return status === "ACTIVE" ? "success" : "neutral";
-}
+const FILTER_OPTION_LIMIT = 250;
 
 interface ProductRow {
   id: string;
@@ -28,8 +24,25 @@ interface ProductRow {
   imageUrl: string | null;
 }
 
+/** Matches Shopify's own admin product-status pill colors: green for active, plain gray otherwise. */
+function statusTone(status: string): "success" | "neutral" {
+  return status === "ACTIVE" ? "success" : "neutral";
+}
+
+/** Wraps a filter value in Shopify search syntax, quoting it so multi-word values (e.g. a vendor name with a space) aren't split into separate terms. */
+function searchTerm(field: string, value: string): string {
+  return `${field}:"${value.replace(/"/g, '\\"')}"`;
+}
+
+/** ORs together every selected value for one field, e.g. (vendor:"A" OR vendor:"B"). */
+function orGroup(field: string, values: string[]): string | null {
+  if (values.length === 0) return null;
+  if (values.length === 1) return searchTerm(field, values[0]);
+  return `(${values.map((value) => searchTerm(field, value)).join(" OR ")})`;
+}
+
 const BROWSE_PRODUCTS_QUERY = `#graphql
-  query BrowseProducts($query: String, $first: Int!, $after: String) {
+  query BrowseProducts($query: String, $first: Int!, $after: String, $optionLimit: Int!) {
     products(first: $first, after: $after, query: $query, sortKey: TITLE) {
       edges {
         node {
@@ -54,34 +67,49 @@ const BROWSE_PRODUCTS_QUERY = `#graphql
         endCursor
       }
     }
+    productVendors(first: $optionLimit) {
+      edges {
+        node
+      }
+    }
+    productTypes(first: $optionLimit) {
+      edges {
+        node
+      }
+    }
+    productTags(first: $optionLimit) {
+      edges {
+        node
+      }
+    }
   }
 `;
-
-/** Wraps a filter value in Shopify search syntax, quoting it so multi-word values (e.g. a vendor name with a space) aren't split into separate terms. */
-function searchTerm(field: string, value: string): string {
-  return `${field}:"${value.replace(/"/g, '\\"')}"`;
-}
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
   const url = new URL(request.url);
   const q = url.searchParams.get("q")?.trim() ?? "";
   const status = url.searchParams.get("status")?.trim() || "any";
-  const vendor = url.searchParams.get("vendor")?.trim() ?? "";
-  const productType = url.searchParams.get("productType")?.trim() ?? "";
+  const vendors = url.searchParams.getAll("vendor");
+  const productTypes = url.searchParams.getAll("productType");
+  const tags = url.searchParams.getAll("tag");
   const after = url.searchParams.get("after") || undefined;
 
   const draftSessions = await listDraftSessions(session.shop);
 
   const queryParts: string[] = [];
-  if (q) queryParts.push(q);
+  if (q) queryParts.push(searchTerm("title", q));
   if (status !== "any") queryParts.push(searchTerm("status", status));
-  if (vendor) queryParts.push(searchTerm("vendor", vendor));
-  if (productType) queryParts.push(searchTerm("product_type", productType));
+  const vendorGroup = orGroup("vendor", vendors);
+  if (vendorGroup) queryParts.push(vendorGroup);
+  const typeGroup = orGroup("product_type", productTypes);
+  if (typeGroup) queryParts.push(typeGroup);
+  const tagGroup = orGroup("tag", tags);
+  if (tagGroup) queryParts.push(tagGroup);
   const combinedQuery = queryParts.join(" ") || undefined;
 
   const response = await admin.graphql(BROWSE_PRODUCTS_QUERY, {
-    variables: { query: combinedQuery, first: PAGE_SIZE, after },
+    variables: { query: combinedQuery, first: PAGE_SIZE, after, optionLimit: FILTER_OPTION_LIMIT },
   });
   const json = await response.json();
   const edges = json.data?.products?.edges ?? [];
@@ -107,12 +135,26 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }),
   );
 
+  const vendorOptions: string[] = (json.data?.productVendors?.edges ?? []).map(
+    (edge: { node: string }) => edge.node,
+  );
+  const typeOptions: string[] = (json.data?.productTypes?.edges ?? []).map(
+    (edge: { node: string }) => edge.node,
+  );
+  const tagOptions: string[] = (json.data?.productTags?.edges ?? []).map(
+    (edge: { node: string }) => edge.node,
+  );
+
   return {
     products,
     q,
     status,
-    vendor,
-    productType,
+    vendors,
+    productTypes,
+    tags,
+    vendorOptions,
+    typeOptions,
+    tagOptions,
     hasNextPage: Boolean(json.data?.products?.pageInfo?.hasNextPage),
     endCursor: json.data?.products?.pageInfo?.endCursor ?? null,
     draftSessions: draftSessions.map((s) => ({
@@ -150,13 +192,112 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return redirect(`/app/merger/${draftSession.id}`);
 };
 
+interface ChoiceListChangeEvent extends Event {
+  currentTarget: EventTarget & { values: string[] };
+}
+
+function MultiSelectFilter({
+  id,
+  label,
+  options,
+  selected,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  label: string;
+  options: string[];
+  selected: string[];
+  onChange: (next: string[]) => void;
+  disabled: boolean;
+}) {
+  const [filterText, setFilterText] = useState("");
+  const visible = options.filter((option) => option.toLowerCase().includes(filterText.toLowerCase()));
+
+  return (
+    <>
+      <s-button commandFor={id} variant="secondary" disabled={disabled}>
+        {label}
+        {selected.length > 0 ? ` (${selected.length})` : ""}
+      </s-button>
+      <s-popover id={id}>
+        <s-stack direction="block" gap="small-200" padding="small-200">
+          <s-text-field
+            label={`Filter ${label}`}
+            labelAccessibilityVisibility="exclusive"
+            placeholder={`Filter ${label.toLowerCase()}`}
+            value={filterText}
+            onInput={(event: Event) => setFilterText((event.currentTarget as HTMLInputElement).value)}
+          ></s-text-field>
+          <s-choice-list
+            label={label}
+            labelAccessibilityVisibility="exclusive"
+            name={id}
+            multiple
+            onChange={(event: ChoiceListChangeEvent) => onChange(event.currentTarget.values)}
+          >
+            {visible.map((option) => (
+              <s-choice key={option} value={option} selected={selected.includes(option)}>
+                {option}
+              </s-choice>
+            ))}
+          </s-choice-list>
+          {selected.length > 0 ? (
+            <s-link
+              href=""
+              onClick={(event: Event) => {
+                event.preventDefault();
+                onChange([]);
+              }}
+            >
+              Clear
+            </s-link>
+          ) : null}
+        </s-stack>
+      </s-popover>
+    </>
+  );
+}
+
 export default function MergerIndex() {
-  const { draftSessions, products, q, status, vendor, productType, hasNextPage, endCursor } =
-    useLoaderData<typeof loader>();
+  const {
+    draftSessions,
+    products,
+    q,
+    status,
+    vendors,
+    productTypes,
+    tags,
+    vendorOptions,
+    typeOptions,
+    tagOptions,
+    hasNextPage,
+    endCursor,
+  } = useLoaderData<typeof loader>();
   const [searchParams] = useSearchParams();
   const [selected, setSelected] = useState<Map<string, ProductRow>>(new Map());
   const submit = useSubmit();
+  const navigate = useNavigate();
+  const navigation = useNavigation();
   const shopify = useAppBridge();
+  const isLoading = navigation.state !== "idle";
+
+  // Controlled filter inputs, applied only when "Apply filters" is clicked -
+  // resynced from the loader's data (the last *applied* filters) whenever it changes,
+  // so the fields reflect reality after a navigation instead of drifting from it.
+  const [qInput, setQInput] = useState(q);
+  const [statusInput, setStatusInput] = useState(status);
+  const [vendorInput, setVendorInput] = useState<string[]>(vendors);
+  const [typeInput, setTypeInput] = useState<string[]>(productTypes);
+  const [tagInput, setTagInput] = useState<string[]>(tags);
+
+  useEffect(() => {
+    setQInput(q);
+    setStatusInput(status);
+    setVendorInput(vendors);
+    setTypeInput(productTypes);
+    setTagInput(tags);
+  }, [q, status, vendors, productTypes, tags]);
 
   const toggle = (product: ProductRow) => {
     setSelected((prev) => {
@@ -185,6 +326,16 @@ export default function MergerIndex() {
       }
       return next;
     });
+  };
+
+  const applyFilters = () => {
+    const params = new URLSearchParams();
+    if (qInput.trim()) params.set("q", qInput.trim());
+    if (statusInput !== "any") params.set("status", statusInput);
+    for (const value of vendorInput) params.append("vendor", value);
+    for (const value of typeInput) params.append("productType", value);
+    for (const value of tagInput) params.append("tag", value);
+    navigate(`/app/merger?${params.toString()}`);
   };
 
   const nextHref = (() => {
@@ -252,38 +403,56 @@ export default function MergerIndex() {
             </s-box>
           ) : (
             <s-box slot="filters" padding="small">
-              <Form method="get">
-                <s-grid gridTemplateColumns="2fr 1fr 1fr 1fr auto" gap="small" alignItems="end">
-                  <s-search-field
-                    label="Search products"
-                    labelAccessibilityVisibility="exclusive"
-                    name="q"
-                    placeholder="Search by title, vendor, tag..."
-                    defaultValue={q}
-                  ></s-search-field>
-                  <s-select label="Status" labelAccessibilityVisibility="exclusive" name="status" value={status}>
-                    <s-option value="any">All statuses</s-option>
-                    <s-option value="active">Active</s-option>
-                    <s-option value="draft">Draft</s-option>
-                    <s-option value="archived">Archived</s-option>
-                  </s-select>
-                  <s-text-field
-                    label="Vendor"
-                    labelAccessibilityVisibility="exclusive"
-                    name="vendor"
-                    placeholder="Any vendor"
-                    defaultValue={vendor}
-                  ></s-text-field>
-                  <s-text-field
-                    label="Product type"
-                    labelAccessibilityVisibility="exclusive"
-                    name="productType"
-                    placeholder="Any type"
-                    defaultValue={productType}
-                  ></s-text-field>
-                  <s-button type="submit">Apply filters</s-button>
-                </s-grid>
-              </Form>
+              <s-grid gridTemplateColumns="2fr auto auto auto auto" gap="small" alignItems="center">
+                <s-text-field
+                  label="Search by title"
+                  labelAccessibilityVisibility="exclusive"
+                  placeholder="Search by title..."
+                  value={qInput}
+                  onInput={(event: Event) => setQInput((event.currentTarget as HTMLInputElement).value)}
+                ></s-text-field>
+                <s-select
+                  label="Status"
+                  labelAccessibilityVisibility="exclusive"
+                  value={statusInput}
+                  onChange={(event: Event) => setStatusInput((event.currentTarget as HTMLSelectElement).value)}
+                >
+                  <s-option value="any">All statuses</s-option>
+                  <s-option value="active">Active</s-option>
+                  <s-option value="draft">Draft</s-option>
+                  <s-option value="archived">Archived</s-option>
+                </s-select>
+                <MultiSelectFilter
+                  id="vendor-filter"
+                  label="Vendor"
+                  options={vendorOptions}
+                  selected={vendorInput}
+                  onChange={setVendorInput}
+                  disabled={isLoading}
+                ></MultiSelectFilter>
+                <MultiSelectFilter
+                  id="type-filter"
+                  label="Type"
+                  options={typeOptions}
+                  selected={typeInput}
+                  onChange={setTypeInput}
+                  disabled={isLoading}
+                ></MultiSelectFilter>
+                <MultiSelectFilter
+                  id="tag-filter"
+                  label="Tag"
+                  options={tagOptions}
+                  selected={tagInput}
+                  onChange={setTagInput}
+                  disabled={isLoading}
+                ></MultiSelectFilter>
+              </s-grid>
+              <s-stack direction="inline" gap="small" alignItems="center">
+                <s-button variant="primary" onClick={applyFilters} disabled={isLoading}>
+                  Apply filters
+                </s-button>
+                {isLoading ? <s-spinner size="base" accessibilityLabel="Loading"></s-spinner> : null}
+              </s-stack>
             </s-box>
           )}
 
@@ -346,7 +515,9 @@ export default function MergerIndex() {
 
         {hasNextPage ? (
           <s-box padding="base">
-            <s-button href={nextHref}>Next page</s-button>
+            <s-button href={nextHref} disabled={isLoading}>
+              Next page
+            </s-button>
           </s-box>
         ) : null}
       </s-section>
