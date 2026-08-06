@@ -22,6 +22,8 @@ export interface MergeGroup {
   parentProductId: string;
   childProductIds: string[];
   optionMappings: OptionMapping[];
+  /** "namespace.key" of every differing metafield the admin chose to carry per-variant instead of losing it. */
+  keptMetafieldKeys: string[];
   /** "namespace.key" -> productId -> the value to carry onto that product's variant once merged. */
   variantMetafieldOverrides: Record<string, Record<string, string>>;
   /** Default outcome for every child product once merged away. */
@@ -78,6 +80,7 @@ export function createEmptyGroup(
     parentProductId,
     childProductIds,
     optionMappings: [],
+    keptMetafieldKeys: [],
     variantMetafieldOverrides: {},
     disposal: "archive",
     disposalOverrides: {},
