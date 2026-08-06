@@ -338,6 +338,20 @@ export default function MergerIndex() {
     navigate(`/app/merger?${params.toString()}`);
   };
 
+  const clearFilters = () => navigate("/app/merger");
+
+  const sameValues = (a: string[], b: string[]) =>
+    a.length === b.length && [...a].sort().every((value, index) => value === [...b].sort()[index]);
+
+  const isDirty =
+    qInput.trim() !== q ||
+    statusInput !== status ||
+    !sameValues(vendorInput, vendors) ||
+    !sameValues(typeInput, productTypes) ||
+    !sameValues(tagInput, tags);
+
+  const isFiltered = Boolean(q || status !== "any" || vendors.length || productTypes.length || tags.length);
+
   const nextHref = (() => {
     const next = new URLSearchParams(searchParams);
     if (endCursor) next.set("after", endCursor);
@@ -403,7 +417,7 @@ export default function MergerIndex() {
             </s-box>
           ) : (
             <s-box slot="filters" padding="small">
-              <s-grid gridTemplateColumns="2fr auto auto auto auto" gap="small" alignItems="center">
+              <s-grid gridTemplateColumns="2fr auto auto auto auto auto auto" gap="small" alignItems="center">
                 <s-text-field
                   label="Search by title"
                   labelAccessibilityVisibility="exclusive"
@@ -446,13 +460,18 @@ export default function MergerIndex() {
                   onChange={setTagInput}
                   disabled={isLoading}
                 ></MultiSelectFilter>
+                <s-stack direction="inline" gap="small-200" alignItems="center">
+                  <s-button variant="primary" onClick={applyFilters} disabled={isLoading || !isDirty}>
+                    Apply filters
+                  </s-button>
+                  {isLoading ? <s-spinner size="base" accessibilityLabel="Loading"></s-spinner> : null}
+                </s-stack>
+                {isFiltered ? (
+                  <s-button variant="tertiary" onClick={clearFilters} disabled={isLoading}>
+                    Clear filters
+                  </s-button>
+                ) : null}
               </s-grid>
-              <s-stack direction="inline" gap="small" alignItems="center">
-                <s-button variant="primary" onClick={applyFilters} disabled={isLoading}>
-                  Apply filters
-                </s-button>
-                {isLoading ? <s-spinner size="base" accessibilityLabel="Loading"></s-spinner> : null}
-              </s-stack>
             </s-box>
           )}
 
