@@ -13,6 +13,11 @@ import {
 
 const PAGE_SIZE = 25;
 
+/** Matches Shopify's own admin product-status pill colors: green for active, plain gray otherwise. */
+function statusTone(status: string): "success" | "neutral" {
+  return status === "ACTIVE" ? "success" : "neutral";
+}
+
 interface ProductRow {
   id: string;
   title: string;
@@ -226,7 +231,10 @@ export default function MergerIndex() {
         </s-section>
       ) : null}
 
-      <s-section heading="Start a new merge" padding="none">
+      <s-section padding="none">
+        <s-box padding="base" paddingBlockEnd="none">
+          <s-heading>Start a new merge</s-heading>
+        </s-box>
         <s-table>
           {selected.size > 0 ? (
             <s-box slot="filters" padding="small" background="strong">
@@ -323,7 +331,7 @@ export default function MergerIndex() {
                 <s-table-cell>{product.productType}</s-table-cell>
                 <s-table-cell>{product.totalInventory}</s-table-cell>
                 <s-table-cell>
-                  <s-badge>{product.status}</s-badge>
+                  <s-badge tone={statusTone(product.status)}>{product.status}</s-badge>
                 </s-table-cell>
               </s-table-row>
             ))}
