@@ -29,9 +29,24 @@ function statusTone(status: string): "success" | "neutral" {
   return status === "ACTIVE" ? "success" : "neutral";
 }
 
-/** Wraps a filter value in Shopify search syntax, quoting it so multi-word values (e.g. a vendor name with a space) aren't split into separate terms. */
+/** Wraps a filter value in Shopify search syntax, quoting it so multi-word values (e.g. a vendor name with a space) aren't split into separate terms. Quoted `field:"value"` is an EXACT match - correct here since these are known-exact values picked from a dropdown of the store's real vendors/types/tags/statuses. */
 function searchTerm(field: string, value: string): string {
   return `${field}:"${value.replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * Substring title search. Unlike searchTerm's exact quoted match, free-typed search needs
+ * wildcards - title:"snowboard" matches nothing unless a product is titled exactly
+ * "snowboard"; title:*snowboard* matches any title containing it. Each word gets its own
+ * wildcarded term (implicitly AND'd) so word order in what's typed doesn't matter.
+ */
+function titleSearchTerm(value: string): string {
+  return value
+    .split(/\s+/)
+    .map((word) => word.replace(/["*]/g, ""))
+    .filter(Boolean)
+    .map((word) => `title:*${word}*`)
+    .join(" ");
 }
 
 /** ORs together every selected value for one field, e.g. (vendor:"A" OR vendor:"B"). */
@@ -98,7 +113,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const draftSessions = await listDraftSessions(session.shop);
 
   const queryParts: string[] = [];
-  if (q) queryParts.push(searchTerm("title", q));
+  if (q) queryParts.push(titleSearchTerm(q));
   if (status !== "any") queryParts.push(searchTerm("status", status));
   const vendorGroup = orGroup("vendor", vendors);
   if (vendorGroup) queryParts.push(vendorGroup);
