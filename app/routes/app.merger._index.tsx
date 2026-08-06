@@ -141,6 +141,22 @@ export default function MergerIndex() {
     });
   };
 
+  const visibleIds = products.map((p) => p.id);
+  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+  const someSelected = !allSelected && visibleIds.some((id) => selected.has(id));
+
+  const toggleSelectAll = () => {
+    setSelected((prev) => {
+      const next = new Map(prev);
+      if (allSelected) {
+        for (const id of visibleIds) next.delete(id);
+      } else {
+        for (const product of products) next.set(product.id, product);
+      }
+      return next;
+    });
+  };
+
   const nextHref = (() => {
     const next = new URLSearchParams(searchParams);
     if (endCursor) next.set("after", endCursor);
@@ -185,69 +201,95 @@ export default function MergerIndex() {
         </s-section>
       ) : null}
 
-      <s-section heading="Start a new merge">
-        <Form method="get">
-          <s-stack direction="inline" gap="small" alignItems="end">
-            <s-search-field
-              label="Search products"
-              labelAccessibilityVisibility="exclusive"
-              name="q"
-              placeholder="Search by title, vendor, tag..."
-              defaultValue={q}
-            ></s-search-field>
-            <s-select label="Status" name="status" value={status}>
-              <s-option value="any">All statuses</s-option>
-              <s-option value="active">Active</s-option>
-              <s-option value="draft">Draft</s-option>
-              <s-option value="archived">Archived</s-option>
-            </s-select>
-            <s-button type="submit">Search</s-button>
-          </s-stack>
-        </Form>
-
-        {products.length > 0 ? (
-          <s-stack direction="block" gap="small">
-            {products.map((product) => (
-              <s-box key={product.id} padding="small" borderWidth="base" borderRadius="base">
-                <s-stack direction="inline" gap="base" alignItems="center">
-                  <s-checkbox
-                    label={product.title}
-                    checked={selected.has(product.id)}
-                    onChange={() => toggle(product)}
-                  ></s-checkbox>
-                  {product.imageUrl ? (
-                    <s-thumbnail src={product.imageUrl} alt={product.title} size="small"></s-thumbnail>
-                  ) : null}
-                  <s-text color="subdued">{product.vendor}</s-text>
-                  <s-badge>{product.status}</s-badge>
+      <s-section heading="Start a new merge" padding="none">
+        <s-table>
+          {selected.size > 0 ? (
+            <s-box slot="filters" padding="small" background="strong">
+              <s-stack direction="inline" gap="base" alignItems="center" justifyContent="space-between">
+                <s-text type="strong">{selected.size} selected</s-text>
+                <s-stack direction="inline" gap="small">
+                  <s-button variant="tertiary" onClick={() => setSelected(new Map())}>
+                    Clear
+                  </s-button>
+                  <s-button variant="primary" disabled={selected.size < 2} onClick={startMerge}>
+                    Start merge with {selected.size} products
+                  </s-button>
                 </s-stack>
-              </s-box>
-            ))}
-          </s-stack>
-        ) : (
-          <s-text color="subdued">No products match these filters.</s-text>
-        )}
+              </s-stack>
+            </s-box>
+          ) : (
+            <s-box slot="filters" padding="small">
+              <Form method="get">
+                <s-stack direction="inline" gap="small" alignItems="end">
+                  <s-search-field
+                    label="Search products"
+                    labelAccessibilityVisibility="exclusive"
+                    name="q"
+                    placeholder="Search by title, vendor, tag..."
+                    defaultValue={q}
+                  ></s-search-field>
+                  <s-select label="Status" name="status" value={status}>
+                    <s-option value="any">All statuses</s-option>
+                    <s-option value="active">Active</s-option>
+                    <s-option value="draft">Draft</s-option>
+                    <s-option value="archived">Archived</s-option>
+                  </s-select>
+                  <s-button type="submit">Search</s-button>
+                </s-stack>
+              </Form>
+            </s-box>
+          )}
 
-        {hasNextPage ? <s-button href={nextHref}>Next page</s-button> : null}
-
-        {selected.size > 0 ? (
-          <s-section heading={`Selected (${selected.size})`}>
-            <s-stack direction="block" gap="small">
-              {Array.from(selected.values()).map((product) => (
-                <s-box key={product.id} padding="small" borderWidth="base" borderRadius="base">
-                  <s-stack direction="inline" gap="base" alignItems="center">
+          <s-table-header-row>
+            <s-table-header listSlot="primary">
+              <s-stack direction="inline" gap="small" alignItems="center">
+                <s-checkbox
+                  checked={allSelected}
+                  indeterminate={someSelected}
+                  onChange={toggleSelectAll}
+                  accessibilityLabel="Select all products on this page"
+                ></s-checkbox>
+                <s-text>Product</s-text>
+              </s-stack>
+            </s-table-header>
+            <s-table-header>Vendor</s-table-header>
+            <s-table-header listSlot="secondary">Status</s-table-header>
+          </s-table-header-row>
+          <s-table-body>
+            {products.map((product) => (
+              <s-table-row key={product.id}>
+                <s-table-cell>
+                  <s-stack direction="inline" gap="small" alignItems="center">
+                    <s-checkbox
+                      checked={selected.has(product.id)}
+                      onChange={() => toggle(product)}
+                      accessibilityLabel={`Select ${product.title}`}
+                    ></s-checkbox>
+                    {product.imageUrl ? (
+                      <s-thumbnail src={product.imageUrl} alt={product.title} size="small"></s-thumbnail>
+                    ) : null}
                     <s-text>{product.title}</s-text>
-                    <s-button variant="tertiary" tone="critical" onClick={() => toggle(product)}>
-                      Remove
-                    </s-button>
                   </s-stack>
-                </s-box>
-              ))}
-              <s-button variant="primary" disabled={selected.size < 2} onClick={startMerge}>
-                Start merge with {selected.size} products
-              </s-button>
-            </s-stack>
-          </s-section>
+                </s-table-cell>
+                <s-table-cell>{product.vendor}</s-table-cell>
+                <s-table-cell>
+                  <s-badge>{product.status}</s-badge>
+                </s-table-cell>
+              </s-table-row>
+            ))}
+          </s-table-body>
+        </s-table>
+
+        {products.length === 0 ? (
+          <s-box padding="base">
+            <s-text color="subdued">No products match these filters.</s-text>
+          </s-box>
+        ) : null}
+
+        {hasNextPage ? (
+          <s-box padding="base">
+            <s-button href={nextHref}>Next page</s-button>
+          </s-box>
         ) : null}
       </s-section>
     </s-page>
